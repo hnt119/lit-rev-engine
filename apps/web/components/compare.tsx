@@ -12,6 +12,7 @@ import {ExternalLink,Failure,Notice,Time} from "./ui";
 import {CellProposals,ProposalControls} from "./cell-proposals";
 import {BoardRetrievalProfile,retainedExplicitRequirements,type BoardProfile,type ComponentRequirements} from "./board-retrieval-profile";
 import {BoardCandidates,type BoardCandidateResult} from "./board-candidates";
+import type {LastReview} from "../lib/last-review";
 import type {Navigate} from "./workspace-app";
 import {cellReviewSteps,derivedCellStep,sameExcerpt,type CellReviewStep} from "../lib/cell-review";
 import RetainedExcerpt from "./retained-excerpt";
@@ -55,7 +56,7 @@ export function revealComparisonKeyboardFocus(scroller:HTMLDivElement,target:HTM
   }
 }
 
-export default function Compare({workspace,requestedBoard,requestedRevision,requestedPaper,requestedField,requestedRun,requestedPassage,requestedReturn,requestedPreparation,requestedHandoff,requestedSetup,navigate,onOriginChange,retrievalCapability}:{workspace:Schema<"WorkspaceSummary">;requestedBoard?:string;requestedRevision?:string;requestedPaper?:string;requestedField?:string;requestedRun?:string;requestedPassage?:string;requestedReturn?:"cell"|"comparison";requestedPreparation?:string;requestedHandoff?:string;requestedSetup?:"new";navigate:Navigate;onOriginChange?:(collection:boolean)=>void;retrievalCapability?:Schema<"BoardSpanCapability">}) {
+export default function Compare({workspace,requestedBoard,requestedRevision,requestedPaper,requestedField,requestedRun,requestedPassage,requestedReturn,requestedPreparation,requestedHandoff,requestedSetup,navigate,onOriginChange,onReviewOpened,retrievalCapability}:{workspace:Schema<"WorkspaceSummary">;requestedBoard?:string;requestedRevision?:string;requestedPaper?:string;requestedField?:string;requestedRun?:string;requestedPassage?:string;requestedReturn?:"cell"|"comparison";requestedPreparation?:string;requestedHandoff?:string;requestedSetup?:"new";navigate:Navigate;onOriginChange?:(collection:boolean)=>void;onReviewOpened?:(workspace:string,value:LastReview)=>void;retrievalCapability?:Schema<"BoardSpanCapability">}) {
   const endpoint=workspacePath(workspace.id)+"/boards";
   const [listing,setListing]=useState<Schema<"BoardListing">|null>(null),[view,setView]=useState<View|null>(null),[error,setError]=useState("");
   const [creating,setCreating]=useState(requestedSetup==="new"),loadGeneration=useRef(0);
@@ -69,11 +70,16 @@ export default function Compare({workspace,requestedBoard,requestedRevision,requ
   useEffect(()=>{setError("");void load().catch(error=>setError(error.message));return()=>{loadGeneration.current++;};},[load]);
   const visibleView=view&&view.definition.board_id===requestedBoard&&(!requestedRevision||view.definition.revision_id===requestedRevision)?view:null;
   useEffect(()=>{if(visibleView)onOriginChange?.("collection_ref" in visibleView.definition);},[onOriginChange,visibleView?.definition.revision_id]);
+  const validCell=!!visibleView&&!!requestedPaper&&!!requestedField&&visibleView.definition.paper_ids.includes(requestedPaper)&&visibleView.definition.fields.some(field=>field.id===requestedField);
+  useEffect(()=>{
+    if(validCell&&visibleView&&requestedPaper&&requestedField)onReviewOpened?.(workspace.id,{schema_version:"mvp.last-review.v1",board_id:visibleView.definition.board_id,board_revision_id:visibleView.definition.revision_id,paper_id:requestedPaper,field_id:requestedField});
+  },[workspace.id,visibleView?.definition.revision_id,requestedPaper,requestedField,validCell,onReviewOpened]);
   return <><h1>Compare retained papers</h1><p>Build a question-linked table from prepared sources. Candidates, declared inspection and submitted human judgments remain separate.</p><Failure message={error}/>
-    <div className="actions"><button onClick={async()=>{try{await flushDrafts();setCreating(!creating);}catch(error){setError((error as Error).message);}}}>{creating?"Close new board form":"Create comparison board"}</button>{view&&<button onClick={()=>navigate({page:"compare",workspace:workspace.id})}>All saved boards</button>}</div>
+    <div className="actions"><button onClick={async()=>{try{await flushDrafts();setCreating(!creating);}catch(error){setError((error as Error).message);}}}>{creating?"Close new board form":"Create comparison board"}</button>{requestedBoard&&<button onClick={()=>navigate({page:"compare",workspace:workspace.id})}>All saved boards</button>}</div>
     {creating&&<DefinitionForm key={(requestedPreparation??"default")+":"+(requestedHandoff??"manual")} workspace={workspace} endpoint={endpoint} requestedPreparation={requestedPreparation} requestedHandoff={requestedHandoff} boards={listing?.boards} openExisting={async id=>{await navigate({page:"compare",workspace:workspace.id,board:id});}} retrievalCapability={retrievalCapability} done={async result=>{setCreating(false);await navigate({page:"compare",workspace:workspace.id,board:result.definition.board_id});}}/>}
     {!requestedBoard&&!creating&&<section><h2>Saved comparison boards</h2>{!listing?<p role="status">Loading saved boards…</p>:!listing.boards.length?<Notice>No board yet. Add papers, select and prepare sources, then create a comparison board.</Notice>:listing.boards.map(board=><article key={board.board_id} className="history-item"><h3>{board.question}</h3><p className="meta">{board.paper_count} reports × {board.field_count} fields · <Time value={board.created_at}/></p><button onClick={()=>navigate({page:"compare",workspace:workspace.id,board:board.board_id})}>Open comparison board</button></article>)}</section>}
     {requestedBoard&&!visibleView&&!error&&<p role="status">Loading saved comparison board…</p>}
+    {visibleView&&(requestedPaper||requestedField)&&!validCell&&<Notice>The saved paper or field is unavailable in this exact definition. Choose another cell in the comparison below or open All saved boards.</Notice>}
     {visibleView&&<BoardWorkspace key={visibleView.definition.revision_id} workspace={workspace} view={visibleView} retrievalCapability={retrievalCapability} requestedPaper={requestedPaper} requestedField={requestedField} requestedRun={requestedRun} requestedPassage={requestedPassage} requestedReturn={requestedReturn} reload={load} navigate={navigate}/>}
   </>;
 }

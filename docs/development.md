@@ -40,11 +40,18 @@ or their version-matched manuals.
    context through the existing draft-save guard. A failed draft save still blocks
    navigation and keeps edits. One-shot preparation, new-board and passage-inspection
    handoffs are not replayed by these shortcuts.
-3. **Return to comparison** on a workspace card uses that same-session context.
-   After refreshing or reopening the application, **Open latest comparison** uses
-   saved board metadata instead. The current URL still supports ordinary refresh
-   and browser history. No persistent browser bookmark or new recovery credential
-   is created; existing cookie/access-recovery limits still apply.
+3. After opening a paper and field, close the app normally. Reopen the same
+   address in the same authorized browser profile. On **Workspaces**, choose
+   **Continue last review**. It returns to that paper and field in the exact
+   definition you opened, even if someone has created a newer definition.
+   Historical definitions are labelled and read-only. **Open latest comparison**
+   takes you to the newest saved definition. **All comparisons** lets you choose.
+   The workspace's local UI database stores only the board, definition, paper and
+   field identifiers and a format version. Research edits use their existing save
+   and submission controls. Concurrent tabs save the location against its version.
+   If a different tab won the update, a stale write cannot replace it. If the
+   location is missing or inaccessible, open another available comparison and cell.
+   Access still requires a valid workspace session.
 4. **History & export → Saved comparisons** offers each board's CSV and audit JSON,
    pinned to its listed definition. The optional history section in audit JSON
    includes every saved board definition, including revisions after the selected one.
