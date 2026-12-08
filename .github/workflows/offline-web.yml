@@ -1,0 +1,65 @@
+name: Offline web and API
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-web-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-web:
+    # Public standard runner only: no paid, larger or self-hosted runners.
+    if: github.repository == 'hnt119/lit-rev-engine' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      NCBI_EMAIL: ''
+      NCBI_API_KEY: ''
+      MVP_MAP_ENABLED: '0'
+      MVP_PROPOSALS_ENABLED: '0'
+      MVP_SEARCH_PLANNER_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12.7'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.19.0'
+      - name: Install pinned offline-test dependencies
+        run: |
+          python -m pip install -r requirements-web-dev.txt -c requirements-map-lock.txt numpy==2.4.6
+          npm install --global pnpm@10.20.0
+          pnpm --dir apps/web install --frozen-lockfile
+      - name: Offline API suite (temporary data and fixture adapters)
+        run: python -m pytest -q -ra -p no:cacheprovider tests/web_api
+      - name: Generated OpenAPI and client compatibility
+        run: |
+          python scripts/export_web_openapi.py
+          pnpm --dir apps/web generate:api
+          git diff --exit-code -- apps/web/lib/openapi.json apps/web/lib/generated-api.ts
+      - name: Frontend suite
+        run: pnpm --dir apps/web test
+      - name: Frontend types
+        run: pnpm --dir apps/web typecheck
+      - name: Production web build
+        run: pnpm --dir apps/web build
+      # No model/provider credentials, model stack, browser, packaging or artifact upload.
+      # Disposable runner state never becomes a public CI artifact.
