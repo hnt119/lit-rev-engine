@@ -3,7 +3,7 @@ import test from "node:test";
 import {act,create,type ReactTestInstance,type ReactTestRenderer} from "react-test-renderer";
 import Compare from "../components/compare.tsx";
 import {emptyCell,type CellData} from "../lib/board-drafts.tsx";
-import {flushDrafts} from "../lib/drafts.tsx";
+import {flushDrafts,registerDraftFlusher} from "../lib/drafts.tsx";
 import type {Schema} from "../lib/api.ts";
 
 // Independently authored UI acceptance fixtures. Quotations are synthetic;
@@ -38,7 +38,7 @@ async function click(renderer:ReactTestRenderer,label:string){
 }
 async function change(renderer:ReactTestRenderer,label:string,value:string,type:"textarea"|"select"|"input"="textarea"){await act(async()=>control(renderer,label,type).props.onChange({target:{value}}));}
 
-async function fixture(id:string,{historical=false,long=false,empty=false,providerFailure=false}={}){
+async function fixture(id:string,{historical=false,long=false,empty=false,providerFailure=false,followNavigation=false}={}){
  const sourceText=long?"女性😀 exact canonical evidence. ".repeat(230):"女性😀 participants were adults. Allocation details were not retained.";
  const chars=Array.from(sourceText),date="2026-10-25T00:00:00Z";
  const papers=[1,2,3].map(i=>({id:"p"+i,title:"SYNTHETIC SOFTWARE REPORT "+i,authors:["Fixture"],year:2026,pmid:null,doi:null,pmcid:null,url:null}));
@@ -87,10 +87,13 @@ async function fixture(id:string,{historical=false,long=false,empty=false,provid
   if(path.includes("/history?"))return response({items:revisions.filter(r=>path.includes("/cells/"+r.paper_id+"/")),offset:0,limit:10,total:revisions.length});
   assert.fail("Unexpected fixture request "+method+" "+path);
  };
+ const openedReviews:unknown[]=[];
+ const onReviewOpened=(workspace:string,value:unknown)=>{openedReviews.push({workspace,value});};
  let renderer!:ReactTestRenderer,mounted=false;
- async function mount(paper?:string){await act(async()=>{renderer=create(<Compare workspace={workspace} requestedBoard="board" requestedPaper={paper} requestedField={paper?"finding":undefined} navigate={async value=>{await flushDrafts();navigation.push(value);}}/>,{createNodeMock:node=>({focus:()=>focus.push(String((node.props as Record<string,unknown>)["aria-label"]??node.type)),scrollIntoView:()=>{},scrollLeft:0,querySelectorAll:()=>[]})});});mounted=true;if(paper)await observed(()=>editorReady(renderer),"reopened cell draft ready");return renderer;}
+ const component=(paper?:string,field?:string)=><Compare workspace={workspace} requestedBoard="board" requestedPaper={paper} requestedField={field} onReviewOpened={onReviewOpened} navigate={async value=>{await flushDrafts();navigation.push(value);if(followNavigation)renderer.update(component(value.paper,value.field));}}/>;
+ async function mount(paper?:string){await act(async()=>{renderer=create(component(paper,paper?"finding":undefined),{createNodeMock:node=>({focus:()=>focus.push(String((node.props as Record<string,unknown>)["aria-label"]??node.type)),scrollIntoView:()=>{},scrollLeft:0,querySelectorAll:()=>[]})});});mounted=true;if(paper)await observed(()=>editorReady(renderer),"reopened cell draft ready");return renderer;}
  await mount();
- return {get renderer(){return renderer;},mount,requests,drafts,editorDrafts,revisions,navigation,focus,view,chars,reference,delayAck(){gate=new Promise<void>(resolve=>releaseAck=resolve);},releaseAck(){gate=null;releaseAck?.();},conflictHint(){hintConflict=true;},wrongPaperContext(){wrongPaper=true;},async open(paper:string){await act(async()=>renderer.root.findByProps({"aria-label":"Finding for SYNTHETIC SOFTWARE REPORT "+paper.slice(1)}).props.onClick());await observed(()=>editorReady(renderer),"opened cell draft ready");},async close(){if(!mounted)return;gate=null;releaseAck?.();if(renderer.root.findAllByProps({"aria-label":"Cell review steps"}).length)await observed(()=>editorReady(renderer),"fixture action settled before cleanup");await act(async()=>{await flushDrafts().catch(()=>{/* Expected conflict cases remain rejected; never retry/overwrite during cleanup. */});renderer.unmount();});mounted=false;}};
+ return {get renderer(){return renderer;},mount,openedReviews,requests,drafts,editorDrafts,revisions,navigation,focus,view,chars,reference,delayAck(){gate=new Promise<void>(resolve=>releaseAck=resolve);},releaseAck(){gate=null;releaseAck?.();},conflictHint(){hintConflict=true;},wrongPaperContext(){wrongPaper=true;},async open(paper:string){await act(async()=>renderer.root.findByProps({"aria-label":"Finding for SYNTHETIC SOFTWARE REPORT "+paper.slice(1)}).props.onClick());await observed(()=>editorReady(renderer),"opened cell draft ready");},async close(){if(!mounted)return;gate=null;releaseAck?.();if(renderer.root.findAllByProps({"aria-label":"Cell review steps"}).length)await observed(()=>editorReady(renderer),"fixture action settled before cleanup");await act(async()=>{await flushDrafts().catch(()=>{/* Expected conflict cases remain rejected; never retry/overwrite during cleanup. */});renderer.unmount();});mounted=false;}};
 }
 
 test("E1: confirmation waits for research-draft acknowledgement, clips Unicode display, and never preselects support",async()=>{
@@ -173,4 +176,22 @@ test("E1: a submitted cell needs explicit revision and preserves the immutable p
   await click(f.renderer,"Edit saved cell");await change(f.renderer,"Manual cell value","SECOND SYNTHETIC ENTRY");await click(f.renderer,"Review entry before saving");await click(f.renderer,"Save revision");
   await observed(()=>f.revisions.length===2&&text(f.renderer.root).includes("Saved to comparison")&&editorReady(f.renderer),"immutable revision save ACK");assert.equal(f.revisions.length,2);assert.equal(f.revisions[1].supersedes_id,f.revisions[0].id);assert.equal(f.revisions[0].value,"FIRST SYNTHETIC ENTRY");assert.equal(f.revisions[1].value,"SECOND SYNTHETIC ENTRY");await click(f.renderer,"Load immutable cell history");assert.match(text(f.renderer.root.findByProps({"aria-label":"Immutable cell history"})),/FIRST SYNTHETIC ENTRY/);assert.equal(f.navigation.every(n=>n.page==="compare"),true);
  }finally{await f.close();}
+});
+
+
+test("last-review success is emitted only after guarded navigation to an exact valid cell",async()=>{
+ const f=await fixture("continuation-guarded-cell",{followNavigation:true});let release:(()=>void)|undefined;
+ try{
+  assert.deepEqual(f.openedReviews,[]);
+  await f.open("p1");
+  assert.deepEqual(f.openedReviews,[{workspace:"continuation-guarded-cell",value:{schema_version:"mvp.last-review.v1",board_id:"board",board_revision_id:"rev",paper_id:"p1",field_id:"finding"}}]);
+  release=registerDraftFlusher(async()=>{throw new Error("SYNTHETIC rejected draft save");});
+  await act(async()=>{await f.renderer.root.findByProps({"aria-label":"Finding for SYNTHETIC SOFTWARE REPORT 2"}).props.onClick();});
+  assert.equal(f.openedReviews.length,1);assert.match(text(f.renderer.root),/SYNTHETIC rejected draft save/);
+  release();release=undefined;
+  await act(async()=>{await f.renderer.root.findByProps({"aria-label":"Finding for SYNTHETIC SOFTWARE REPORT 2"}).props.onClick();});
+  await observed(()=>f.openedReviews.length===2,"recovered next exact cell opening");
+  assert.equal((f.openedReviews[1] as any).value.paper_id,"p2");
+  assert.equal(f.revisions.length,0);assert.equal(f.requests.some(r=>r.path.endsWith("/candidates")),false);
+ }finally{release?.();await f.close();}
 });
