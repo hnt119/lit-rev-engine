@@ -37,6 +37,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Fetch immutable legacy storage reader for compatibility test
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: git -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/hnt119/lit-rev-engine.git 8df5993c86893d47620a101a2319c564cff2d494
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12.7'

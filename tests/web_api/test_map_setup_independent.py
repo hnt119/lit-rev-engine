@@ -298,6 +298,9 @@ def test_verification_has_global_operation_slot_and_revision_publication_fence(t
 def test_warm_model_same_size_same_mtime_corruption_fails_before_inference_or_submission(tmp_path,monkeypatch,offline):
     import os
     monkeypatch.setattr(maps,'runtime_status',available)
+    # The synthetic adapter also inherits the local adapter's metadata readiness.
+    # Keep real file hashing/profile checks without requiring optional ML packages.
+    monkeypatch.setattr('src.mvp.adapters.paper_embeddings.runtime_versions',lambda:dict(maps.EXPECTED_VERSIONS))
     payloads={name:('SYNTHETIC PINNED FILE '+name).encode() for name in REQUIRED_FILES}
     manifest=deepcopy(maps.MANIFEST)
     manifest['files']=[dict(path=name,bytes=len(data),sha256=sha256(data).hexdigest()) for name,data in payloads.items()]
