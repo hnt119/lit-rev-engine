@@ -37,6 +37,63 @@ test('superseded in-tab reads cannot publish an older successful selection',asyn
   }finally{globalThis.fetch=original;}
 });
 
+test('a delayed first bookmark does not block or supersede another workspace',async()=>{
+  const original=globalThis.fetch;
+  const first={...hint,board_id:'a-board',board_revision_id:'a-revision',paper_id:'a-paper',field_id:'a-field'};
+  const second={...hint,board_id:'b-board',board_revision_id:'b-revision',paper_id:'b-paper',field_id:'b-field'};
+  let release!:(value:Response)=>void,reading!:()=>void;
+  const began=new Promise<void>(resolve=>{reading=resolve;});
+  const records=new Map<string,LastReview>();
+  globalThis.fetch=async(url,options)=>{
+    const path=String(url);
+    if(path.endsWith('/session'))return response({csrf_token:'test'});
+    if(options?.method==='PUT'){
+      const body=JSON.parse(String(options.body));assert.equal(body.version,0);
+      records.set(path,body.data);return response({version:1,data:body.data});
+    }
+    if(path.includes('/workspace-a/')){reading();return new Promise(resolve=>{release=resolve;});}
+    return response({version:0,data:{}});
+  };
+  const writer=new LastReviewWriter(),a=writer.save('workspace-a',first);
+  let b:Promise<void>|undefined;
+  try{
+    await began;b=writer.save('workspace-b',second);
+    // Drain scheduled work without releasing A or relying on elapsed-time races.
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    const progressed=records.has('/api/v1/workspaces/workspace-b/drafts/last-review');
+    release(response({version:0,data:{}}));await Promise.all([a,b]);
+    assert.equal(progressed,true,'workspace B must finish while workspace A remains delayed');
+    assert.deepEqual(records.get('/api/v1/workspaces/workspace-a/drafts/last-review'),first);
+    assert.deepEqual(records.get('/api/v1/workspaces/workspace-b/drafts/last-review'),second);
+  }finally{
+    release?.(response({version:0,data:{}}));await Promise.allSettled([a,...(b?[b]:[])]);
+    globalThis.fetch=original;
+  }
+});
+
+test('a failed workspace bookmark can be retried without changing another workspace',async()=>{
+  const original=globalThis.fetch,records=new Map<string,{version:number;data:LastReview}>();
+  const second={...hint,board_id:'b-board',board_revision_id:'b-revision',paper_id:'b-paper',field_id:'b-field'};
+  let fail=true;
+  globalThis.fetch=async(url,options)=>{
+    const path=String(url);
+    if(path.endsWith('/session'))return response({csrf_token:'test'});
+    if(options?.method==='PUT'){
+      if(path.includes('/workspace-a/')&&fail){fail=false;return response({detail:{code:'unavailable',message:'Synthetic save failed'}},503);}
+      const body=JSON.parse(String(options.body));assert.equal(body.version,records.get(path)?.version??0);
+      const record={version:body.version+1,data:body.data};records.set(path,record);return response(record);
+    }
+    return response(records.get(path)??{version:0,data:{}});
+  };
+  try{
+    const writer=new LastReviewWriter();
+    await assert.rejects(writer.save('workspace-a',hint),/Synthetic save failed/);
+    await writer.save('workspace-b',second);await writer.save('workspace-a',hint);
+    assert.deepEqual(records.get('/api/v1/workspaces/workspace-a/drafts/last-review'),{version:1,data:hint});
+    assert.deepEqual(records.get('/api/v1/workspaces/workspace-b/drafts/last-review'),{version:1,data:second});
+  }finally{globalThis.fetch=original;}
+});
+
 test('tab conflict never retries stale location; a later explicit opening reads the current version',async()=>{
   const original=globalThis.fetch,writes:any[]=[];let gets=0;
   globalThis.fetch=async(url,options)=>{

@@ -23,21 +23,24 @@ export async function readLastReview(workspace:string):Promise<LastReview|null> 
   return value;
 }
 
-/** Per-tab serial order; competing tabs use server CAS, with no stale retry. */
+/** Per-workspace in-tab order; competing tabs use server CAS, with no stale retry. */
 export class LastReviewWriter {
-  private generation=0;
-  private pending:Promise<void>=Promise.resolve();
+  private workspaces=new Map<string,{generation:number;pending:Promise<void>}>();
   save(workspace:string,value:LastReview):Promise<void> {
-    const generation=++this.generation;
-    const task=this.pending.catch(()=>{}).then(async()=>{
-      if(generation!==this.generation)return;
+    let state=this.workspaces.get(workspace);
+    if(!state){state={generation:0,pending:Promise.resolve()};this.workspaces.set(workspace,state);}
+    const current=state,generation=++current.generation;
+    const task=current.pending.catch(()=>{}).then(async()=>{
+      if(generation!==current.generation)return;
       const path=lastReviewPath(workspace),prior=await api<Schema<'DraftRecord'>>(path);
-      if(generation!==this.generation)return;
+      if(generation!==current.generation)return;
       const retained=lastReview(prior.data);
       if(retained&&Object.keys(value).every(key=>retained[key as keyof LastReview]===value[key as keyof LastReview]))return;
       await api(path,'PUT',{version:prior.version,data:value,expected_assessment_head:null});
+    }).finally(()=>{
+      if(current.pending===task)this.workspaces.delete(workspace);
     });
-    this.pending=task;
+    current.pending=task;
     return task;
   }
 }
