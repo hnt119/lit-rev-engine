@@ -538,6 +538,8 @@ def create_app(data_dir=None, *, allowed_host="127.0.0.1:8765",
     @app.get(PREFIX + "/workspaces/{workspace_id}/drafts/{scope}", response_model=DraftRecord, dependencies=dependencies)
     def get_draft(workspace_id: str, scope: str, session=Depends(session_for)):
         mode, handle, engine = owned(workspace_id, session)
+        if scope == 'last-review':
+            return DraftRecord(**app.state.boards.last_review(mode, handle))
         if scope.startswith('investigation-research:'):
             return investigation_research_draft(workspace_id, session, scope)
         if scope.startswith('board-editor:'):
@@ -555,6 +557,8 @@ def create_app(data_dir=None, *, allowed_host="127.0.0.1:8765",
     @app.put(PREFIX + "/workspaces/{workspace_id}/drafts/{scope}", response_model=DraftRecord, dependencies=dependencies)
     def put_draft(workspace_id: str, scope: str, request: DraftUpdate, session=Depends(session_for)):
         mode, handle, engine = owned(workspace_id, session)
+        if scope == 'last-review':
+            return DraftRecord(**app.state.boards.last_review(mode, handle, request))
         if scope.startswith('investigation-research:'):
             return investigation_research_draft(workspace_id, session, scope, request)
         if scope.startswith('board-editor:'):

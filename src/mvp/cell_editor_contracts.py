@@ -4,6 +4,15 @@ from pydantic import Field, model_validator
 from .contracts import Model
 
 
+class LastReviewLocation(Model):
+    """One exact cell bookmark; ownership comes from the enclosing workspace."""
+    schema_version: Literal['mvp.last-review.v1']
+    board_id: str = Field(min_length=1, max_length=200)
+    board_revision_id: str = Field(min_length=1, max_length=200)
+    paper_id: str = Field(min_length=1, max_length=1000)
+    field_id: str = Field(min_length=1, max_length=100)
+
+
 class CellEditorStep(Model):
     paper_id: str = Field(min_length=1, max_length=1000)
     field_id: str = Field(min_length=1, max_length=100)

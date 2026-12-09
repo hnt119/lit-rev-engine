@@ -238,6 +238,39 @@ class EvidenceBoardService:
             return self.registry.put_draft(state.id, scope, **request.model_dump(mode='json'))
         return self._with(mode, handle, validate)
 
+    def last_review(self, mode, handle, request=None):
+        """Durable workspace navigation only, including historical read-only cells.
+
+        The existing UI store supplies atomic compare-and-swap across tabs. A
+        stale update is never retried here, and cannot overwrite a newer hint.
+        """
+        from .cell_editor_contracts import LastReviewLocation
+
+        def validate(state, db):
+            prior = self.registry.draft(state.id, 'last-review')
+            if request is not None and request.expected_assessment_head is not None:
+                raise MvpError('invalid_last_review', 'Navigation cannot set an assessment head.')
+            data = request.data if request is not None else prior['data']
+            if request is not None or prior['version']:
+                try:
+                    value = LastReviewLocation.model_validate(data)
+                    definition = self.store.definition(db, state.id, value.board_id, value.board_revision_id)
+                    self._cell(definition, value.paper_id, value.field_id)
+                except (ValidationError, MvpError) as error:
+                    if request is None:
+                        # A response-only tombstone exposes no unsafe metadata.
+                        # Retain the CAS version so the next valid cell opening
+                        # can replace this hint, without changing research or
+                        # granting access to the unavailable destination.
+                        return {**prior, 'data': {}, 'expected_assessment_head': None}
+                    if isinstance(error, MvpError):
+                        raise
+                    raise MvpError('invalid_last_review', 'Keep only the exact comparison revision, paper and field identifiers.') from None
+            if request is None:
+                return prior
+            return self.registry.put_draft(state.id, 'last-review', **request.model_dump(mode='json'))
+        return self._with(mode, handle, validate)
+
     def editor_draft(self, mode, handle, scope, request=None):
         """One bounded existing UI-draft record per definition, never cell evidence.
 
